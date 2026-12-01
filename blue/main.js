@@ -1,6 +1,6 @@
 const CONFIG = {
-  recipient: 'Xin',
-  logo: 'XIN',
+  recipient: 'Celia',
+  logo: 'CELIA',
   sender: 'Barry',
   dateShort: '2026.12.25',
   dateLong: 'DECEMBER 25, 2026',
