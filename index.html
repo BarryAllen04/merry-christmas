@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merry Christmas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400;1,500;1,600&family=EB+Garamond:ital,wght@0,400;1,400;1,500&family=Jost:wght@300;400&family=Noto+Serif+SC:wght@300;400&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script src="main.js" defer></script>
+</head>
+<body>
+  <div id="bg">
+    <canvas id="bgStars"></canvas>
+    <div class="bg-glow"></div>
+    <div id="twinkles"></div>
+  </div>
+  <canvas id="gl"></canvas>
+  <div class="vignette"></div>
+
+  <main class="ui" id="ui">
+    <div class="logo" id="logo"></div>
+    <div class="top-right">
+      <div class="tr-row">
+        <span class="label" id="tagline"></span>
+        <button class="pill glass" id="musicBtn">♫ 音乐关闭</button>
+      </div>
+    </div>
+
+    <section class="hero">
+      <p class="label" id="heroDate"></p>
+      <h1><span id="heroLine"></span><span class="name" id="heroName"></span></h1>
+      <p class="wish-en" id="wishEn"></p>
+      <p class="wish-cn" id="wishCn"></p>
+    </section>
+
+    <div class="side-hint">Drag to explore · 拖动旋转</div>
+
+    <div class="bottom-left">
+      <button class="pill glass" id="rereadBtn">↺ 重读圣诞信</button>
+      <p class="state-ind" id="stateInd">● CHAOS / 混沌态</p>
+    </div>
+
+    <div class="bottom-center">
+      <div class="seg glass" id="seg">
+        <span class="seg-thumb" id="segThumb"></span>
+        <button data-act="formed">✧ 聚合</button>
+        <button data-act="chaos">↗ 散开</button>
+        <button data-act="add">+ 添加照片</button>
+      </div>
+      <p class="ops-hint">拖动旋转 · 滚轮缩放 · 点击散开 · 释放满天星光</p>
+    </div>
+
+  </main>
+
+  <section class="env-stage" id="envStage">
+    <p class="label env-top" id="envTop"></p>
+    <div class="env-holder">
+      <div class="env-wrap" id="envWrap">
+        <div class="env-back"></div>
+        <div class="env-flap-wrap"><div class="env-flap"></div></div>
+        <article class="letter">
+          <p class="l-kicker" id="lKicker"></p>
+          <h2 class="l-title" id="lTitle"></h2>
+          <p class="l-name" id="lName"></p>
+          <span class="l-rule"></span>
+          <p class="l-date" id="lDate"></p>
+          <p class="l-from" id="lFrom"></p>
+        </article>
+        <div class="env-pocket-wrap">
+          <div class="env-pocket">
+            <svg class="env-folds" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 100 L50 40 L100 100" fill="none" stroke="rgba(255,250,236,.85)" stroke-width="1.2" vector-effect="non-scaling-stroke" transform="translate(0 .5)"/>
+              <path d="M0 100 L50 40 L100 100" fill="none" stroke="rgba(120,92,52,.32)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+              <path d="M0 0 L50 54 L100 0" fill="none" stroke="rgba(255,250,236,.9)" stroke-width="1.4" vector-effect="non-scaling-stroke" transform="translate(0 .4)"/>
+            </svg>
+          </div>
+        </div>
+        <button class="seal" id="seal" aria-label="拆开信封"><span class="seal-half l"></span><span class="seal-half r"></span></button>
+      </div>
+    </div>
+    <p class="label env-hint" id="envHint"></p>
+  </section>
+
+  <div class="viewer" id="viewer">
+    <div class="viewer-mask"></div>
+    <figure class="pol" id="pol"><img id="polImg" alt=""><figcaption id="polDate"></figcaption></figure>
+    <button class="viewer-close glass" id="viewerClose" aria-label="关闭">×</button>
+    <p class="viewer-hint">点击空白处或按 ESC 返回星光</p>
+  </div>
+
+  <div class="toast glass" id="toast"></div>
+  <input type="file" id="fileInput" accept="image/*" multiple hidden>
+</body>
+</html>
