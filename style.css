@@ -112,7 +112,6 @@ body.stage-main .hero>:nth-child(2){transition-delay:.9s}
 body.stage-main .hero>:nth-child(3){transition-delay:1.2s}
 body.stage-main .hero>:nth-child(4){transition-delay:1.35s}
 
-.side-hint{position:absolute;right:clamp(14px,1.6vw,26px);top:50%;transform:translateY(-50%);writing-mode:vertical-rl;font-size:10px;letter-spacing:.42em;text-transform:uppercase;color:var(--dim)}
 .bottom-left{position:absolute;left:clamp(24px,3.2vw,56px);bottom:clamp(24px,4vh,44px);display:flex;flex-direction:column;align-items:flex-start;gap:14px}
 .state-ind{font-size:10px;letter-spacing:.32em;color:var(--gold);text-transform:uppercase}
 

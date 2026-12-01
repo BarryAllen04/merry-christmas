@@ -1,4 +1,7 @@
-# Merry Christmas, Xin · 3D 贺卡
+# Merry Christmas, Celia · 3D 贺卡
+
+- 紫色版：https://barryallen04.github.io/merry-christmas/
+- 蓝色版（带手势）：https://barryallen04.github.io/merry-christmas/blue/
 
 ```
 index.html
