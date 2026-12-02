@@ -734,21 +734,29 @@ function radialTexture(stops, size = 128) {
   return t;
 }
 
-//顶部五角星 + 光晕，散开时留在原位
+//顶部星星：前后两个尖顶的多面体五角星（像切面宝石），跟树一起转；光晕放在星星背后
 function buildStar() {
-  const shape = new THREE.Shape();
+  const pts = [];
   for (let i = 0; i < 10; i++) {
-    const r = i % 2 ? 0.21 : 0.5, a = Math.PI / 2 + (i * Math.PI) / 5;
-    if (i) shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    else shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    const r = i % 2 ? 0.22 : 0.54, a = Math.PI / 2 + (i * Math.PI) / 5;
+    pts.push([Math.cos(a) * r, Math.sin(a) * r, 0]);
   }
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 3 });
-  geo.center();
-  star = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff4e6', emissiveIntensity: 1.2, roughness: 0.3, metalness: 0.1 }));
-  star.position.set(0, H + 0.42, 0);
+  const F = [0, 0, 0.17], B = [0, 0, -0.17], pos = [];
+  for (let i = 0; i < 10; i++) {
+    const p = pts[i], q = pts[(i + 1) % 10];
+    pos.push(...F, ...p, ...q, ...B, ...q, ...p);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  star = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: '#CDBFAE', emissive: '#FFE6C8', emissiveIntensity: 0.4, metalness: 0.9, roughness: 0.22, flatShading: true, envMapIntensity: 1.2,
+  }));
+  star.position.set(0, H + 0.44, 0);
+  star.userData.toCam = new THREE.Vector3();
   scene.add(star);
   const tex = radialTexture([[0, 'rgba(255,250,240,1)'], [0.18, 'rgba(240,225,255,.55)'], [0.45, 'rgba(200,170,240,.16)'], [1, 'rgba(160,120,220,0)']]);
-  [[2.2, 0.6], [4.5, 0.1]].forEach(([s, o]) => {
+  [[2.2, 0.5], [4.5, 0.1]].forEach(([s, o]) => {
     const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: o, ...addBlend(true) }));
     h.scale.set(s, s, 1);
     h.position.copy(star.position);
@@ -869,11 +877,13 @@ function setupComposer() {
   })));
 }
 
-//照片在 bloom 通道里换成纯黑，避免被冲白
+//照片在 bloom 通道里换成纯黑、星星光晕暂时隐藏，避免被冲白
 function render() {
   for (const p of photos) p.mesh.material = darkMat;
+  for (const h of halos) h.visible = false;
   bloomComposer.render();
   for (const p of photos) p.mesh.material = p.mat;
+  for (const h of halos) h.visible = true;
   finalComposer.render();
 }
 
@@ -914,8 +924,12 @@ function frame(now) {
 
   updateRotation(dt);
   updateCamera(real);
-  star.rotation.y = Math.sin(S.time * 0.6) * 0.6;
-  halos.forEach((h, i) => { h.material.opacity = h.userData.base * (0.85 + 0.15 * Math.sin(S.time * 1.7 + i)); });
+  star.rotation.y = treeGroup.rotation.y;
+  const toCam = star.userData.toCam.copy(camera.position).sub(star.position).normalize();
+  halos.forEach((h, i) => {
+    h.position.copy(star.position).addScaledVector(toCam, -0.45);
+    h.material.opacity = h.userData.base * (0.85 + 0.15 * Math.sin(S.time * 1.7 + i));
+  });
   sky.rotation.y -= dt * 0.004;
   updateOrnaments();
   updateGifts();
