@@ -48,7 +48,7 @@ const PITCH_MAX = (8 * Math.PI) / 180, DEG = Math.PI / 180;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const GESTURE_IDLE = '开启摄像头 · 张掌散开 · 握拳聚合 · 捏住看照片';
+const GESTURE_IDLE = '开启摄像头 · 张掌散开 · 握拳聚合 · 一捏看照片';
 
 //小工具
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
@@ -77,7 +77,7 @@ const S = {
 const ornaments = [], gifts = [], photos = [];
 const pointer = { x: 0, y: 0, inside: false, down: false, moved: false, sx: 0, sy: 0, lx: 0, ly: 0, t0: 0, lastMove: 0 };
 const V = { open: false, closing: false, photo: null, anim: null };
-const G = { on: false, busy: false, stream: null, rec: null, recP: null, lastTs: 0, lastVT: -1, cand: null, count: 0, cool: 0, px: null, ppx: null, kind: '', aim: null, cx: null, cy: 0, pf: 0, pinching: false, pcool: 0, held: false, rel: 0 };
+const G = { on: false, busy: false, stream: null, rec: null, recP: null, lastTs: 0, lastVT: -1, cand: null, count: 0, cool: 0, px: null, ppx: null, kind: '', aim: null, cx: null, cy: 0, pf: 0, pinching: false, pcool: 0 };
 const M = { ok: true, on: false, raf: 0, warned: false };
 const audio = new Audio();
 const ui = {};
@@ -210,10 +210,9 @@ const CAM_TEXT = {
   hand: ['·', '识别中…'],
   none: ['·', '未检测到手'],
   loading: ['·', '手势模型加载中…'],
-  paused: [ICON_PINCH, '松开手指 · 放回照片'],
-  viewing: ['·', '查看照片中'],
-  aim: [ICON_PINCH, '对准照片 · 捏住查看'],
-  pinch: [ICON_PINCH, '捏住 · 查看照片'],
+  paused: [ICON_PINCH, '再捏一下 · 关闭照片'],
+  aim: [ICON_PINCH, '对准照片 · 一捏打开'],
+  pinch: [ICON_PINCH, '捏合 · 打开照片'],
 };
 
 main();
@@ -1607,7 +1606,7 @@ function openViewer(p) {
   );
   requestAnimationFrame(() => ui.viewer.classList.add('open'));
   updateGestureStatus();
-  if (G.on) setCamResult(G.held ? 'paused' : 'viewing');
+  if (G.on) setCamResult('paused');
 }
 
 function closeViewer() {
@@ -1625,7 +1624,6 @@ function closeViewer() {
     V.anim.cancel();
     V.open = V.closing = false;
     V.photo = null;
-    G.held = false;
     updateGestureStatus();
     if (G.on) setCamResult('none');
   };
@@ -1674,7 +1672,6 @@ async function toggleGesture() {
 
 function stopGesture() {
   G.on = false;
-  G.held = false;
   setAim(null);
   G.stream?.getTracks().forEach((t) => t.stop());
   G.stream = null;
@@ -1702,8 +1699,8 @@ function setGestureUI(mode) {
 
 function updateGestureStatus(mode = G.on ? 'on' : G.busy ? 'loading' : 'off') {
   ui.gStatus.textContent = mode === 'loading' ? '手势模型加载中…'
-    : V.open && mode === 'on' ? (G.held ? '松开手指放回照片' : '点击空白处返回')
-    : mode === 'on' ? '手势控制中 · 移动手掌旋转 · 捏住看照片'
+    : V.open && mode === 'on' ? '再捏一下关闭照片'
+    : mode === 'on' ? '手势控制中 · 移动手掌旋转 · 一捏看照片'
     : GESTURE_IDLE;
 }
 
@@ -1714,7 +1711,7 @@ function setCamResult(kind) {
   ui.camResult.innerHTML = `${icon}<span>${text}</span>`;
 }
 
-//约 30fps 识别一次；查看照片时只认捏合（松开即放回）
+//约 30fps 识别一次；查看照片时只认捏合（用来关闭）
 function updateGesture(now) {
   if (!G.on || !G.rec) return;
   const vid = ui.camVideo;
@@ -1729,35 +1726,28 @@ function updateGesture(now) {
 function onGesture(res, now) {
   const lm = res.landmarks?.[0];
   if (!lm) {
-    //捏住看照片时手短暂丢失不算松开，连续约 0.2 秒没有手才放回
-    if (G.held && ++G.rel >= 6) release();
-    setCamResult(V.open ? (G.held ? 'paused' : 'viewing') : 'none');
-    Object.assign(G, { cand: null, count: 0, px: null, pf: 0, pinching: G.held });
+    setCamResult(V.open ? 'paused' : 'none');
+    Object.assign(G, { cand: null, count: 0, px: null, pf: 0, pinching: false });
     setAim(null);
     return;
   }
   const top = res.gestures?.[0]?.[0];
-  //捏合：拇指尖和食指尖靠近（相对手掌大小），且食指没有握进掌心，用来和握拳区分；捏住后只看两指距离
+  //捏合：拇指尖和食指尖靠近（相对手掌大小），且食指没有握进掌心，用来和握拳区分
   const d = (a, b) => Math.hypot((lm[a].x - lm[b].x) * 1.333, lm[a].y - lm[b].y);
   const span = d(0, 9) || 1e-3, gap = d(4, 8) / span;
   const ready = d(8, 0) > d(5, 0) * 1.15 && !(top?.categoryName === 'Closed_Fist' && top.score > 0.5) && gap < 0.6;
-  const pinch = G.held ? gap < 0.38 : ready && gap < (G.pinching ? 0.38 : 0.26);
+  const pinch = ready && gap < (G.pinching ? 0.42 : 0.26);
   G.pf = pinch ? G.pf + 1 : 0;
   if (!pinch) G.pinching = false;
-  //捏住时打开对准的照片，两指松开（连续两帧）就放回
-  if (G.held) {
-    G.rel = pinch ? 0 : G.rel + 1;
-    if (G.rel >= 2) release();
-  }
   if (ready || V.open) {
     moveCursor(lm);
-    if (!V.open && G.pf >= 2 && !G.pinching && now > G.pcool && G.aim) {
-      Object.assign(G, { pinching: true, held: true, rel: 0, pcool: now + 300 });
-      const p = G.aim;
-      setAim(null);
-      openViewer(p);
+    if (G.pf >= 2 && !G.pinching && now > G.pcool) {
+      G.pinching = true;
+      G.pcool = now + 600;
+      if (V.open) closeViewer();
+      else if (G.aim) { const p = G.aim; setAim(null); openViewer(p); }
     }
-    setCamResult(V.open ? (G.held ? 'paused' : 'viewing') : pinch ? 'pinch' : 'aim');
+    setCamResult(V.open ? 'paused' : pinch ? 'pinch' : 'aim');
     Object.assign(G, { cand: null, count: 0, px: null });
     return;
   }
@@ -1788,13 +1778,6 @@ function onGesture(res, now) {
     const vel = ((dx - Math.sign(dx) * DEAD) * 4.2) / 0.033;
     S.extraVel = lerp(S.extraVel, clamp(vel, -5, 5), 0.6);
   }
-}
-
-//松开手指：放回正在看的照片
-function release() {
-  G.held = false;
-  G.rel = 0;
-  closeViewer();
 }
 
 //捏合点（拇指尖与食指尖中点）映射到屏幕，镜像校正；取画面中间 70% 作为可达范围
