@@ -125,7 +125,6 @@ body.stage-main .hero>:nth-child(4){transition-delay:1.35s}
 .seg button{position:relative;z-index:1;height:38px;padding:0 22px;border-radius:999px;font-size:13px;letter-spacing:.14em;color:rgba(226,236,250,.82);white-space:nowrap;transition:color .45s ease}
 .seg button:hover{color:#fff}
 .seg button.active{color:var(--lilac-ink)}
-.ops-hint{margin-top:12px;font-size:11px;letter-spacing:.14em;color:rgba(226,236,250,.42);white-space:nowrap}
 
 /*摄像头小窗*/
 .cam-card{position:absolute;right:clamp(20px,2.6vw,44px);bottom:clamp(20px,3.4vh,40px);width:190px;padding:10px 10px 12px;border-radius:16px;opacity:0;transform:translateY(14px) scale(.97);pointer-events:none;transition:opacity .5s ease,transform .5s ease}
@@ -162,3 +161,4 @@ body.stage-main .hero>:nth-child(4){transition-delay:1.35s}
 @media (max-height:760px){
   .hero{top:24vh}
 }
+

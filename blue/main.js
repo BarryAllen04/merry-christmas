@@ -40,8 +40,10 @@ const CONFIG = {
 
 //场景常量
 const H = 10, R = 3.8;
+//树冠从 LIFT 高度开始（下面是树干）；TURNS 为聚拢/散开时额外绕的圈数
+const LIFT = 0.75, HC = H - LIFT, TAU = Math.PI * 2, TURNS = 1;
 const TARGET_Y = 4.5, BASE_DIST = Math.hypot(24, 1.5), BASE_ELEV = Math.atan2(1.5, 24);
-const BASE_SPEED = 0.15, SWIRL = 1.9, DELAY_SPAN = 0.22;
+const BASE_SPEED = 0.15, DELAY_SPAN = 0.6;
 const PITCH_MAX = (8 * Math.PI) / 180, DEG = Math.PI / 180;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -61,11 +63,11 @@ const pad = (n) => String(n).padStart(2, '0');
 const fmtDate = (d) => `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
 
 //运行时状态
-let THREE, EX, renderer, scene, camera, treeGroup, star, halos = [], sky, treeProxy, raycaster;
+let THREE, EX, renderer, scene, camera, treeGroup, star, halos = [], sky, treeProxy, raycaster, spins = [];
 let bloomComposer, finalComposer, goldMesh, wineMesh;
 let photoGeo, glowGeo, glowTex, darkMat, maxAniso = 1;
 let _v, _v2, _m, _q, _q2, _qI, _qInv, _s, _ndc, AXIS_Y, AXIS_Z;
-const U = { time: { value: 0 }, progress: { value: 1 }, scale: { value: 1 }, pr: { value: 1 } };
+const U = { time: { value: 0 }, progress: { value: 1 }, scale: { value: 1 }, pr: { value: 1 }, dir: { value: 1 } };
 const S = {
   P: 1, target: 'chaos', time: 0, sceneReady: false, sceneActive: false, wantMain: false,
   extraVel: 0, dragVel: 0, baseFactor: 1, pitch: 0,
@@ -87,9 +89,9 @@ uniform float uTime;
 uniform float uProgress;
 uniform float uScale;
 uniform float uPR;
-uniform float uSwirl;
 uniform float uSizeMul;
 uniform float uChaosDim;
+uniform float uDir;
 #ifdef HELIX
 uniform float uFlow;
 attribute vec4 aHelix;
@@ -110,19 +112,24 @@ void main(){
 #ifdef HELIX
   //光带粒子沿螺旋向上流动
   float u = fract(aHelix.x + uTime * uFlow);
-  float hy = u * HELIX_TOP;
+  float hy = CROWN_LIFT + u * (HELIX_TOP - CROWN_LIFT);
   float ha = u * HELIX_TURNS * 6.2831853;
-  float hr = 1.08 * TREE_R * (1.0 - hy / TREE_H);
+  float hr = ENV_K * TREE_R * pow(1.0 - (hy - CROWN_LIFT) / (TREE_H - CROWN_LIFT), ENV_P);
   tp = vec3(cos(ha) * hr, hy, sin(ha) * hr) + aHelix.yzw;
   fade = smoothstep(0.0, 0.04, u) * (1.0 - smoothstep(0.93, 1.0, u));
 #endif
-  //树形与星空之间插值，带延迟和绕 Y 轴旋转
+  //树形与星空之间在圆柱坐标里插值：半径、高度渐变，角度始终顺时针多绕一圈，像小龙卷风
   float k = clamp(uProgress * (1.0 + DELAY_SPAN) - aDelay * DELAY_SPAN, 0.0, 1.0);
-  float e = ease(k);
-  vec3 p = mix(tp, aChaos, e);
-  float a = -uSwirl * sin(3.14159265 * e) * (0.6 + 0.8 * aDelay);
-  float c = cos(a), s = sin(a);
-  p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+  float e = ease(k), sp = 1.0 - e;
+  float at = atan(tp.z, tp.x), ac = atan(aChaos.z, aChaos.x);
+  float d0 = mod(at - ac, 6.2831853);
+  float D = uDir > 0.0 ? d0 + 6.2831853 * TURNS : d0 - 6.2831853 * (TURNS + 1.0);
+  float ang = ac + D * sp;
+  //途中先汇成上宽下窄、一直旋转的漏斗（小龙卷风），再自下而上展开成树
+  float yM = 0.4 + tp.y * 0.92, rM = (0.28 + 0.62 * yM / TREE_HH) * FUNNEL_R;
+  float s1 = smoothstep(0.0, 0.55, sp), s2 = smoothstep(0.45, 1.0, sp);
+  float rr = mix(mix(length(aChaos.xz), rM, s1), length(tp.xz), s2);
+  vec3 p = vec3(cos(ang) * rr, mix(mix(aChaos.y, yM, s1), tp.y, s2), sin(ang) * rr);
   p += e * 0.22 * vec3(sin(uTime * 0.37 + aPhase * 11.0), sin(uTime * 0.29 + aPhase * 17.0), cos(uTime * 0.33 + aPhase * 7.0));
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -130,7 +137,7 @@ void main(){
   float tw = 0.6 + 0.4 * (0.5 + 0.5 * sin(uTime * (0.8 + fract(aPhase * 3.17) * 2.6) + aPhase * 6.2831853));
   gl_PointSize = min(aSize * uSizeMul * uScale / depth, 24.0 * uPR);
   vColor = aColor;
-  vAlpha = tw * mix(fade, 1.0, e) * smoothstep(3.0, 9.0, depth) * mix(1.0, uChaosDim, e);
+  vAlpha = tw * mix(fade, 1.0, e) * smoothstep(3.0, 9.0, depth) * mix(1.0, uChaosDim, e) * (1.0 + 0.6 * sin(3.14159265 * e));
 }`;
 
 const PARTICLE_FS = `
@@ -579,11 +586,11 @@ function initScene() {
 
 //粒子材质：加法混合，alpha 通道保持不变，CSS 背景透出
 function particleMaterial({ intensity = 1, sizeMul = 1, helix = false, chaosDim = 1 } = {}) {
-  const defines = { DELAY_SPAN: DELAY_SPAN.toFixed(3) };
-  if (helix) Object.assign(defines, { HELIX: '', TREE_H: H.toFixed(2), TREE_R: R.toFixed(2), HELIX_TOP: (H * 0.8).toFixed(2), HELIX_TURNS: '3.5' });
+  const defines = { DELAY_SPAN: DELAY_SPAN.toFixed(3), TURNS: TURNS.toFixed(1), TREE_HH: H.toFixed(2), FUNNEL_R: (R * 0.95).toFixed(2) };
+  if (helix) Object.assign(defines, { HELIX: '', TREE_H: H.toFixed(2), TREE_R: R.toFixed(2), HELIX_TOP: (H * 0.8).toFixed(2), HELIX_TURNS: '3.5', CROWN_LIFT: LIFT.toFixed(2), ENV_K: '0.98', ENV_P: '1.25' });
   return new THREE.ShaderMaterial({
     defines,
-    uniforms: { uTime: U.time, uProgress: U.progress, uScale: U.scale, uPR: U.pr, uSwirl: { value: SWIRL }, uIntensity: { value: intensity }, uSizeMul: { value: sizeMul }, uChaosDim: { value: chaosDim }, uFlow: { value: 0.018 } },
+    uniforms: { uTime: U.time, uProgress: U.progress, uScale: U.scale, uPR: U.pr, uIntensity: { value: intensity }, uSizeMul: { value: sizeMul }, uChaosDim: { value: chaosDim }, uFlow: { value: 0.018 }, uDir: U.dir },
     vertexShader: PARTICLE_VS,
     fragmentShader: PARTICLE_FS,
     transparent: true,
@@ -612,7 +619,23 @@ function setPoint(A, i, v, c, size) {
   A.col[i * 3] = c.r; A.col[i * 3 + 1] = c.g; A.col[i * 3 + 2] = c.b;
   A.size[i] = size;
   A.phase[i] = Math.random();
-  A.delay[i] = Math.random();
+  A.delay[i] = heightDelay(v.y);
+}
+
+//聚拢顺序：越低越先到位（散开时反过来，树尖先飞走）
+function heightDelay(y) {
+  return clamp(1 - (y / H) * 0.9 + rand(-0.1, 0.1), 0, 1);
+}
+
+//修长云杉：外轮廓微微内收
+function envR(y) {
+  return R * 0.92 * Math.pow(1 - clamp((y - LIFT) / HC, 0, 1), 1.25);
+}
+
+//树冠表面半径：在外轮廓上叠细碎的小层次，像一层层枝叶
+function crownR(y) {
+  const u = 1 - clamp((y - LIFT) / HC, 0, 1);
+  return envR(y) * (0.9 + 0.1 * Math.pow((u * 9) % 1, 1.4));
 }
 
 function pointsFrom(A, mat) {
@@ -646,41 +669,53 @@ function weighted(list) {
   };
 }
 
-//树身：自下而上深海蓝 → 宝蓝 → 冰蓝的渐变粒子 + 约 10% 白色闪点；顶部一条冰白色螺旋丝带
+//树身：修长云杉形，自下而上深海蓝 → 宝蓝 → 冰蓝的渐变粒子 + 约 10% 白色闪点；底部一截树干把树冠托起；顶部一条冰白色螺旋丝带
 function buildBody() {
-  const NB = 22000, NT = 4600, A = makeAttrs(NB + NT);
+  const NB = 22000, NK = 1500, NT = 4600, A = makeAttrs(NB + NK + NT);
   const grad = ['#0A2470', '#123AA8', '#1C55E6', '#2F7BFF', '#46A6FF', '#7CD2FF'].map((h) => new THREE.Color(h));
   const accents = ['#0B1E5C', '#2A6BFF', '#3FD0FF', '#5B8CFF'].map((h) => new THREE.Color(h));
   const blueAt = (t, out) => { const f = clamp(t, 0, 0.999) * (grad.length - 1), i = Math.floor(f); return out.copy(grad[i]).lerp(grad[i + 1], f - i); };
   const v = new THREE.Vector3(), c = new THREE.Color(), white = new THREE.Color('#ffffff'), pink = new THREE.Color('#D4F0FF');
+  const bodyColor = (h, sparkle) => {
+    if (sparkle) return c.copy(Math.random() < 0.8 ? white : pink).multiplyScalar(1.7);
+    if (Math.random() < 0.18) c.copy(accents[(Math.random() * accents.length) | 0]);
+    else blueAt(h * 1.05 + rand(-0.16, 0.16), c);
+    return c.multiplyScalar(0.72);
+  };
+  const put = (i, h) => {
+    const sp = Math.random() < 0.1;
+    setPoint(A, i, v, bodyColor(h, sp), sp ? rand(0.035, 0.075) : rand(0.06, 0.14));
+  };
   const TOP = 0.97, K = 2.3, UMAX = 1 - Math.pow(1 - TOP, K);
-  for (let i = 0; i < NB; i++) {
+  let n = 0;
+  for (let i = 0; i < NB; i++, n++) {
     const h = 1 - Math.pow(1 - Math.random() * UMAX, 1 / K);
-    const th = Math.random() * Math.PI * 2;
-    const rs = R * (1 - h) * (1 + 0.035 * Math.sin(h * 46 + th * 3));
+    const y = LIFT + h * HC, th = Math.random() * TAU;
+    const rs = crownR(y) * (1 + 0.035 * Math.sin(h * 46 + th * 3));
     const r = rs * (0.75 + 0.25 * Math.pow(Math.random(), 0.45));
-    v.set(Math.cos(th) * r, h * H, Math.sin(th) * r);
-    if (Math.random() < 0.1) {
-      c.copy(Math.random() < 0.8 ? white : pink).multiplyScalar(1.7);
-      setPoint(A, i, v, c, rand(0.035, 0.075));
-    } else {
-      if (Math.random() < 0.18) c.copy(accents[(Math.random() * accents.length) | 0]);
-      else blueAt(h * 1.05 + rand(-0.16, 0.16), c);
-      c.multiplyScalar(0.72);
-      setPoint(A, i, v, c, rand(0.06, 0.14));
-    }
+    v.set(Math.cos(th) * r, y, Math.sin(th) * r);
+    put(n, h);
+  }
+  //树干：深蓝细柱，偶有冰蓝闪点
+  const trunkTop = LIFT + 0.8;
+  for (let i = 0; i < NK; i++, n++) {
+    const y = Math.random() * trunkTop, th = Math.random() * TAU, rr = (0.42 - 0.1 * (y / trunkTop)) * Math.sqrt(rand(0.35, 1));
+    v.set(Math.cos(th) * rr, y, Math.sin(th) * rr);
+    const sp = Math.random() < 0.08;
+    c.copy(sp ? pink : accents[0]).multiplyScalar(sp ? 1.4 : rand(0.8, 1.2));
+    setPoint(A, n, v, c, sp ? rand(0.03, 0.06) : rand(0.05, 0.1));
   }
   //螺旋尖顶：从 0.8H 绕约 1.4 圈收进树尖，丝带中间亮、两边淡
-  const S0 = 0.8, cream = new THREE.Color('#EAF6FF');
-  for (let j = 0; j < NT; j++) {
+  const S0 = 0.8, cream = new THREE.Color('#EAF6FF'), r0 = envR(S0 * H);
+  for (let j = 0; j < NT; j++, n++) {
     const t = 1 - Math.sqrt(Math.random());
     const y = (S0 + (0.995 - S0) * t) * H;
-    const rr = R * (1 - S0) * Math.pow(1 - t, 0.85) * 1.1;
-    const w = Math.PI * 1.1 * (1 - 0.45 * t), s = Math.random() - 0.5;
-    const a = t * Math.PI * 2 * 1.4 + s * w;
+    const rr = r0 * Math.pow(1 - t, 0.85) * 1.1;
+    const w = Math.PI * 1.1 * (1 - 0.45 * t), sd = Math.random() - 0.5;
+    const a = t * Math.PI * 2 * 1.4 + sd * w;
     v.set(Math.cos(a) * rr, y, Math.sin(a) * rr);
-    c.copy(cream).multiplyScalar(rand(1.2, 1.7) * (1 - 0.55 * (2 * s) ** 2));
-    setPoint(A, NB + j, v, c, rand(0.04, 0.08));
+    c.copy(cream).multiplyScalar(rand(1.2, 1.7) * (1 - 0.55 * (2 * sd) ** 2));
+    setPoint(A, n, v, c, rand(0.04, 0.08));
   }
   treeGroup.add(pointsFrom(A, particleMaterial({ intensity: 0.5, chaosDim: 0.45 })));
 }
@@ -701,20 +736,40 @@ function buildBand() {
   treeGroup.add(pts);
 }
 
-//底部星尘盘：越往外越稀，高度带噪声
+//星环：倾斜的枢轴 + 绕自身轴转的内层；speed 为相对树转速的倍数
+function ringPivot(y, tx, tz, speed = 1) {
+  const pivot = new THREE.Group(), spin = new THREE.Group();
+  pivot.position.y = y;
+  pivot.rotation.set(tx, 0, tz);
+  pivot.add(spin);
+  scene.add(pivot);
+  spins.push({ spin, speed });
+  return spin;
+}
+
+//银河旋涡：三条顺时针拖尾的旋臂铺在树下，中心一圈亮环，比树转得稍快
 function buildDisk() {
-  const N = 10000, A = makeAttrs(N);
-  const v = new THREE.Vector3(), c = new THREE.Color(), w = new THREE.Color('#FFFFFF'), l = new THREE.Color('#A9D4FF');
-  const rings = [1.3, 1.95, 2.65];
+  const N = 16000, A = makeAttrs(N), v = new THREE.Vector3(), c = new THREE.Color();
+  const inner = new THREE.Color('#EAF6FF'), mid = new THREE.Color('#5FB2FF'), outer = new THREE.Color('#3C55D8'), lav = new THREE.Color('#9AA8FF');
+  const g = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
   for (let i = 0; i < N; i++) {
-    const rr = Math.random() < 0.14 ? rings[i % 3] + (Math.random() - 0.5) * 0.07 : 0.9 + 2.3 * Math.pow(Math.random(), 1.75);
-    const r = R * rr, th = Math.random() * Math.PI * 2;
-    const y = 0.07 * Math.sin(th * 4 + rr * 3) + 0.05 * Math.sin(rr * 7 - th * 2) + (Math.random() - 0.5) * 0.07;
-    v.set(Math.cos(th) * r, y, Math.sin(th) * r);
-    c.copy(Math.random() < 0.6 ? w : l).multiplyScalar(rand(0.65, 1.05) * (1 - (0.3 * (rr - 0.9)) / 2.3));
+    let rr, th;
+    const kind = Math.random();
+    if (kind < 0.62) {
+      rr = 1.15 + 2.1 * Math.pow(Math.random(), 0.9);
+      th = ((i % 3) * TAU) / 3 - 2.4 * Math.log(rr / 1.15) + g() * 0.32 * (0.6 + 0.4 * rr / 3);
+    } else if (kind < 0.78) {
+      rr = rand(1.12, 1.32); th = Math.random() * TAU;
+    } else {
+      rr = 1.1 + 2.3 * Math.pow(Math.random(), 1.3); th = Math.random() * TAU;
+    }
+    v.set(Math.cos(th) * rr * R, g() * 0.05 * rr, Math.sin(th) * rr * R);
+    const t = clamp((rr - 1.1) / 2.2, 0, 1);
+    if (t < 0.4) c.copy(inner).lerp(mid, t / 0.4); else c.copy(mid).lerp(Math.random() < 0.3 ? lav : outer, (t - 0.4) / 0.6);
+    c.multiplyScalar((kind < 0.62 ? 1.0 : kind < 0.78 ? 1.15 : 0.5) * rand(0.7, 1.05) * (1 - 0.35 * t));
     setPoint(A, i, v, c, rand(0.025, 0.065));
   }
-  treeGroup.add(pointsFrom(A, particleMaterial({ intensity: 1.0, chaosDim: 0.8 })));
+  ringPivot(0.05, 0.1, 0, 1.25).add(pointsFrom(A, particleMaterial({ intensity: 1.0, chaosDim: 0.7 })));
 }
 
 //远处的暗星球面 + 缓慢漂浮的尘埃
@@ -757,7 +812,7 @@ function radialTexture(stops, size = 128) {
   return t;
 }
 
-//顶部星星：前后两个尖顶的多面体五角星（像切面宝石）+ 冰蓝光晕 + 缓慢旋转的十字星芒
+//顶部星星：前后两个尖顶的多面体五角星（像切面宝石），跟树一起转；冰蓝光晕 + 缓慢旋转的十字星芒
 function buildStar() {
   const pts = [];
   for (let i = 0; i < 10; i++) {
@@ -867,7 +922,7 @@ function buildGifts() {
       obj: g, tree: p.clone(), qTree: g.quaternion.clone(),
       qChaos: new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-1, 1), rand(0, 6.28), rand(-1, 1))),
       axis: new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize(),
-      chaos: inEllipsoid(new THREE.Vector3(), 12, 6, H / 2, 2.5), delay: Math.random(), phase: Math.random() * 10,
+      chaos: inEllipsoid(new THREE.Vector3(), 12, 6, H / 2, 2.5), delay: heightDelay(0), phase: Math.random() * 10,
     });
   }
   return spots;
@@ -883,9 +938,9 @@ function buildOrnaments(spots) {
   const types = [...Array(58).fill('g'), ...Array(37).fill('w')].sort(() => Math.random() - 0.5);
   for (const t of types) {
     for (let k = 0; k < 120; k++) {
-      const y = H - Math.sqrt(A1 + Math.random() * (A0 - A1)), h = y / H;
+      const y = Math.max(LIFT + 0.25, H - Math.sqrt(A1 + Math.random() * (A0 - A1))), h = y / H;
       const r = (t === 'g' ? rand(0.12, 0.28) : rand(0.12, 0.26)) * (1 - 0.35 * h);
-      const th = Math.random() * Math.PI * 2, rr = R * (1 - h) + r * 0.35;
+      const th = Math.random() * Math.PI * 2, rr = crownR(y) + r * 0.35;
       v.set(Math.cos(th) * rr, y, Math.sin(th) * rr);
       if (k < 119 && placed.some((o) => o.tree.distanceTo(v) < o.r + r + 0.1)) continue;
       placed.push({ type: t, tree: v.clone(), r });
@@ -906,7 +961,7 @@ function buildOrnaments(spots) {
   wineMesh = new THREE.InstancedMesh(geo, wineMat, wines.length);
   [[goldMesh, golds], [wineMesh, wines]].forEach(([mesh, list]) => {
     mesh.frustumCulled = false;
-    list.forEach((o, i) => ornaments.push({ mesh, i, tree: o.tree, r: o.r, chaos: inEllipsoid(new THREE.Vector3(), 14, 7, H / 2, 0), delay: Math.random(), phase: Math.random() * 10 }));
+    list.forEach((o, i) => ornaments.push({ mesh, i, tree: o.tree, r: o.r, chaos: inEllipsoid(new THREE.Vector3(), 14, 7, H / 2, 0), delay: heightDelay(o.tree.y), phase: Math.random() * 10 }));
     treeGroup.add(mesh);
   });
   updateOrnaments();
@@ -978,14 +1033,16 @@ function frame(now) {
   S.time += dt;
   U.time.value = S.time;
 
-  //状态过渡：散开 1.6s，聚合 2.2s，外加最多 0.4s 延迟
+  //状态过渡：散开约 2.6s，聚拢约 3.6s；静止时才切换旋转方向，保证两种过渡都是顺时针
   const goal = S.target === 'chaos' ? 1 : 0;
-  if (S.P !== goal) S.P = clamp(S.P + (goal ? dt : -dt) / ((goal ? 1.6 : 2.2) + 0.4), 0, 1);
+  if (S.P === 0 || S.P === 1) U.dir.value = goal ? -1 : 1;
+  if (S.P !== goal) S.P = clamp(S.P + (goal ? dt : -dt) / (goal ? 2.6 : 3.6), 0, 1);
   U.progress.value = S.P;
 
   updateRotation(dt);
+  for (const r of spins) r.spin.rotation.y = treeGroup.rotation.y * r.speed;
   updateCamera(real);
-  star.rotation.y = Math.sin(S.time * 0.6) * 0.7;
+  star.rotation.y = treeGroup.rotation.y;
   const toCam = star.userData.toCam.copy(camera.position).sub(star.position).normalize();
   halos.forEach((h, i) => {
     h.position.copy(star.position).addScaledVector(toCam, -0.45);
@@ -1020,14 +1077,15 @@ function updateCamera(dt) {
   camera.lookAt(0, TARGET_Y, 0);
 }
 
-//两种状态之间的位置：线性插值后绕 Y 轴旋转一个先增后减的角度
+//两种状态之间的位置：和粒子同一条路径，先汇成旋转漏斗再展开，始终顺时针
 function swirl(a, b, e, d, out) {
-  out.lerpVectors(a, b, e);
-  const ang = -SWIRL * Math.sin(Math.PI * e) * (0.6 + 0.8 * d), c = Math.cos(ang), s = Math.sin(ang);
-  const x = out.x, z = out.z;
-  out.x = c * x + s * z;
-  out.z = -s * x + c * z;
-  return out;
+  const sp = 1 - e, at = Math.atan2(a.z, a.x), ac = Math.atan2(b.z, b.x);
+  const d0 = (((at - ac) % TAU) + TAU) % TAU;
+  const D = U.dir.value > 0 ? d0 + TAU * TURNS : d0 - TAU * (TURNS + 1);
+  const yM = 0.4 + a.y * 0.92, rM = (0.28 + (0.62 * yM) / H) * R * 0.95;
+  const s1 = smoothstep(0, 0.55, sp), s2 = smoothstep(0.45, 1, sp), ang = ac + D * sp;
+  const r = lerp(lerp(Math.hypot(b.x, b.z), rM, s1), Math.hypot(a.x, a.z), s2);
+  return out.set(Math.cos(ang) * r, lerp(lerp(b.y, yM, s1), a.y, s2), Math.sin(ang) * r);
 }
 
 function drift(out, e, ph) {
@@ -1179,7 +1237,7 @@ function createPhoto(data, popIn, at = -1) {
   const tilt = rand(-10, 10);
   const ph = {
     mesh, mat, glow, tex, data, th: 0, y: H / 2, size: 0.8, from: null, to: null, layoutT: 1,
-    tree: new THREE.Vector3(), chaos: photoChaos(), delay: Math.random(), phase: Math.random() * 10,
+    tree: new THREE.Vector3(), chaos: photoChaos(), delay: heightDelay(rand(2.5, 8)), phase: Math.random() * 10,
     tilt, tiltQ: new THREE.Quaternion().setFromAxisAngle(AXIS_Z, tilt * DEG),
     pop: popIn ? 0 : 1, removing: false, hover: 0, fresh: true, pickable: true,
   };
@@ -1201,9 +1259,9 @@ function photoChaos() {
 
 //黄金角螺旋排布在树表面 0.12H–0.85H，再做几轮松弛消除重叠
 function computeLayout(n, offset) {
-  const y0 = 0.12 * H, y1 = 0.85 * H, A0 = (H - y0) ** 2, A1 = (H - y1) ** 2;
+  const y0 = LIFT + 0.12 * HC, y1 = 0.85 * H, A0 = (H - y0) ** 2, A1 = (H - y1) ** 2;
   const sz = (y) => 0.9 * (1 - 0.42 * clamp((y / H - 0.12) / 0.73, 0, 1));
-  const rad = (y) => R * (1 - y / H) + 0.2;
+  const rad = (y) => crownR(y) + 0.2;
   const L = [];
   for (let i = 0; i < n; i++) L.push({ y: H - Math.sqrt(A1 + ((i + 0.5) / n) * (A0 - A1)), th: offset + i * GOLDEN });
   for (let it = 0; it < 60; it++) {
@@ -1261,7 +1319,7 @@ function updatePhotos(dt, real) {
       p.y = lerp(p.from.y, p.to.y, k);
       p.size = lerp(p.from.size, p.to.size, k);
     }
-    const r = R * (1 - p.y / H) + 0.2;
+    const r = crownR(p.y) + 0.2;
     p.tree.set(Math.cos(p.th) * r, p.y, Math.sin(p.th) * r);
     const e = itemEase(S.P, p.delay);
     swirl(p.tree, p.chaos, e, p.delay, p.mesh.position);
