@@ -48,7 +48,7 @@ const PITCH_MAX = (8 * Math.PI) / 180, DEG = Math.PI / 180;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const MP_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const GESTURE_IDLE = '开启摄像头 · 张掌散开 · 握拳聚合';
+const GESTURE_IDLE = '开启摄像头 · 张掌散开 · 握拳聚合 · 一捏看照片';
 
 //小工具
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
@@ -77,7 +77,7 @@ const S = {
 const ornaments = [], gifts = [], photos = [];
 const pointer = { x: 0, y: 0, inside: false, down: false, moved: false, sx: 0, sy: 0, lx: 0, ly: 0, t0: 0, lastMove: 0 };
 const V = { open: false, closing: false, photo: null, anim: null };
-const G = { on: false, busy: false, stream: null, rec: null, recP: null, lastTs: 0, lastVT: -1, cand: null, count: 0, cool: 0, px: null, ppx: null, kind: '' };
+const G = { on: false, busy: false, stream: null, rec: null, recP: null, lastTs: 0, lastVT: -1, cand: null, count: 0, cool: 0, px: null, ppx: null, kind: '', aim: null, cx: null, cy: 0, pf: 0, pinching: false, pcool: 0 };
 const M = { ok: true, on: false, raf: 0, warned: false };
 const audio = new Audio();
 const ui = {};
@@ -203,13 +203,16 @@ void main(){
 //手势图标（内联 SVG）
 const ICON_PALM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V6.2a1.4 1.4 0 0 1 2.8 0V11"/><path d="M10.8 10.6V4.6a1.4 1.4 0 0 1 2.8 0v6"/><path d="M13.6 10.8V6a1.4 1.4 0 0 1 2.8 0v5.2"/><path d="M16.4 11.2V8.4a1.4 1.4 0 0 1 2.8 0v5.4a7 7 0 0 1-7 7h-.6a6.2 6.2 0 0 1-5-2.6l-2.8-3.9a1.45 1.45 0 0 1 2.3-1.7L8 14.6"/></svg>';
 const ICON_FIST = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 11.2V10a1.5 1.5 0 0 1 3 0v1"/><path d="M10.5 10.6V9.4a1.5 1.5 0 0 1 3 0v1.3"/><path d="M13.5 10.6V9.8a1.5 1.5 0 0 1 3 0v1.6"/><path d="M16.5 11.4a1.5 1.5 0 0 1 3 0v2.4a6.6 6.6 0 0 1-6.6 6.6h-1.2a6.2 6.2 0 0 1-6.2-6.2v-1.6a2.1 2.1 0 0 1 2.1-2.1h3.6a1.6 1.6 0 0 1 0 3.2H9"/></svg>';
+const ICON_PINCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20.5v-4.3L5.6 12.6a1.5 1.5 0 0 1 2.2-2l1.7 1.7V6.2a1.5 1.5 0 0 1 3 0v3.4"/><path d="M12.5 9.6c2.8-.6 5.5.4 6.3 2.6.7 2-.3 3.8-2.4 4.2v4.1"/><circle cx="16.6" cy="6.2" r="2.2"/></svg>';
 const CAM_TEXT = {
   open: [ICON_PALM, '张掌 · 星光散开'],
   fist: [ICON_FIST, '握拳 · 聚合成树'],
   hand: ['·', '识别中…'],
   none: ['·', '未检测到手'],
   loading: ['·', '手势模型加载中…'],
-  paused: ['·', '查看照片时已暂停'],
+  paused: [ICON_PINCH, '再捏一下 · 关闭照片'],
+  aim: [ICON_PINCH, '对准照片 · 一捏打开'],
+  pinch: [ICON_PINCH, '捏合 · 打开照片'],
 };
 
 main();
@@ -1552,6 +1555,7 @@ function handleClick(x, y) {
 }
 
 function updateHover() {
+  if (G.aim && !V.open && !S.reread) { hovered = G.aim; return; }
   if (!pointer.inside || pointer.down || V.open || S.reread) {
     hovered = null;
     if (!pointer.down) ui.gl.style.cursor = '';
@@ -1668,6 +1672,7 @@ async function toggleGesture() {
 
 function stopGesture() {
   G.on = false;
+  setAim(null);
   G.stream?.getTracks().forEach((t) => t.stop());
   G.stream = null;
   ui.camVideo.srcObject = null;
@@ -1694,8 +1699,8 @@ function setGestureUI(mode) {
 
 function updateGestureStatus(mode = G.on ? 'on' : G.busy ? 'loading' : 'off') {
   ui.gStatus.textContent = mode === 'loading' ? '手势模型加载中…'
-    : V.open ? '查看照片时已暂停手势'
-    : mode === 'on' ? '手势控制中 · 左右移动手掌旋转'
+    : V.open && mode === 'on' ? '再捏一下关闭照片'
+    : mode === 'on' ? '手势控制中 · 移动手掌旋转 · 一捏看照片'
     : GESTURE_IDLE;
 }
 
@@ -1706,9 +1711,9 @@ function setCamResult(kind) {
   ui.camResult.innerHTML = `${icon}<span>${text}</span>`;
 }
 
-//约 30fps 识别一次；查看照片时暂停
+//约 30fps 识别一次；查看照片时只认捏合（用来关闭）
 function updateGesture(now) {
-  if (!G.on || !G.rec || V.open) return;
+  if (!G.on || !G.rec) return;
   const vid = ui.camVideo;
   if (now - G.lastTs < 33 || vid.readyState < 2 || vid.currentTime === G.lastVT) return;
   G.lastTs = now;
@@ -1721,12 +1726,33 @@ function updateGesture(now) {
 function onGesture(res, now) {
   const lm = res.landmarks?.[0];
   if (!lm) {
-    setCamResult('none');
+    setCamResult(V.open ? 'paused' : 'none');
+    Object.assign(G, { cand: null, count: 0, px: null, pf: 0, pinching: false });
+    setAim(null);
+    return;
+  }
+  const top = res.gestures?.[0]?.[0];
+  //捏合：拇指尖和食指尖靠近（相对手掌大小），且食指没有握进掌心，用来和握拳区分
+  const d = (a, b) => Math.hypot((lm[a].x - lm[b].x) * 1.333, lm[a].y - lm[b].y);
+  const span = d(0, 9) || 1e-3, gap = d(4, 8) / span;
+  const ready = d(8, 0) > d(5, 0) * 1.15 && !(top?.categoryName === 'Closed_Fist' && top.score > 0.5) && gap < 0.6;
+  const pinch = ready && gap < (G.pinching ? 0.42 : 0.26);
+  G.pf = pinch ? G.pf + 1 : 0;
+  if (!pinch) G.pinching = false;
+  if (ready || V.open) {
+    moveCursor(lm);
+    if (G.pf >= 2 && !G.pinching && now > G.pcool) {
+      G.pinching = true;
+      G.pcool = now + 600;
+      if (V.open) closeViewer();
+      else if (G.aim) { const p = G.aim; setAim(null); openViewer(p); }
+    }
+    setCamResult(V.open ? 'paused' : pinch ? 'pinch' : 'aim');
     Object.assign(G, { cand: null, count: 0, px: null });
     return;
   }
+  setAim(null);
   //识别结果：分数 > 0.6；None 时用伸直手指数兜底
-  const top = res.gestures?.[0]?.[0];
   let kind = null;
   if (top?.categoryName === 'Open_Palm' && top.score > 0.6) kind = 'open';
   else if (top?.categoryName === 'Closed_Fist' && top.score > 0.6) kind = 'fist';
@@ -1752,6 +1778,44 @@ function onGesture(res, now) {
     const vel = ((dx - Math.sign(dx) * DEAD) * 4.2) / 0.033;
     S.extraVel = lerp(S.extraVel, clamp(vel, -5, 5), 0.6);
   }
+}
+
+//捏合点（拇指尖与食指尖中点）映射到屏幕，镜像校正；取画面中间 70% 作为可达范围
+function moveCursor(lm) {
+  const mx = 1 - (lm[4].x + lm[8].x) / 2, my = (lm[4].y + lm[8].y) / 2;
+  const x = clamp((mx - 0.15) / 0.7, 0, 1) * innerWidth, y = clamp((my - 0.12) / 0.7, 0, 1) * innerHeight;
+  if (G.cx === null) { G.cx = x; G.cy = y; }
+  G.cx += (x - G.cx) * 0.5;
+  G.cy += (y - G.cy) * 0.5;
+  ui.handCursor.style.transform = `translate(${G.cx}px, ${G.cy}px)`;
+  ui.handCursor.classList.add('show');
+  ui.handCursor.classList.toggle('pinch', G.pf > 0);
+  if (!V.open) setAim(nearestPhoto(G.cx, G.cy));
+}
+
+//选中的照片（发光提示）；null 时隐藏光标
+function setAim(p) {
+  G.aim = p;
+  if (p) return;
+  G.cx = null;
+  ui.handCursor?.classList.remove('show', 'pinch');
+}
+
+//光标下的照片；没有正好压住时取屏幕上最近、且不在树背后的那张
+function nearestPhoto(x, y) {
+  setRay(x, y);
+  const hit = pickPhoto();
+  if (hit) return hit;
+  let best = null, bd = Infinity;
+  for (const p of photos) {
+    if (!p.mesh.visible || !p.pickable) continue;
+    const r = screenRect(p);
+    p.mesh.getWorldPosition(_v);
+    const back = S.P < 0.5 && _v.x * camera.position.x + _v.z * camera.position.z < 0;
+    const dist = Math.hypot(r.x - x, r.y - y) + (back ? 400 : 0);
+    if (dist < bd) { bd = dist; best = p; }
+  }
+  return best;
 }
 
 function countFingers(lm) {
